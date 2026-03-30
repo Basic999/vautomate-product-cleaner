@@ -40,7 +40,7 @@ export function PipelineVisualizer({ steps }: PipelineVisualizerProps) {
                     >
                       {ICON_MAP[step.status]}
                     </div>
-                    <span className="text-[10px] text-muted-foreground text-center leading-tight truncate max-w-[90px]">
+                    <span className="text-[10px] text-muted-foreground text-center leading-tight max-w-[110px] break-words">
                       {step.name}
                     </span>
                   </div>

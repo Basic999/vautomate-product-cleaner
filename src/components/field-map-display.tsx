@@ -5,6 +5,21 @@ import { Badge } from "@/components/ui/badge";
 import { ArrowRight, Check, HelpCircle } from "lucide-react";
 import { Progress } from "@/components/ui/progress";
 
+const READABLE_NAMES: Record<string, string> = {
+  name: "Nazwa",
+  sku: "SKU",
+  price: "Cena",
+  description: "Opis",
+  stock: "Stan",
+  ean: "EAN",
+  color: "Kolor",
+  dimensions: "Wymiary",
+  weight: "Waga",
+  brand: "Marka",
+  category: "Kategoria",
+  image: "Zdjęcie",
+};
+
 interface FieldMapDisplayProps {
   fieldMap: FieldMap;
 }
@@ -33,13 +48,13 @@ export function FieldMapDisplay({ fieldMap }: FieldMapDisplayProps) {
             key={m.original}
             className="flex items-center gap-2 text-xs py-1.5 px-2 rounded-md bg-muted/50"
           >
-            <code className="font-mono text-muted-foreground truncate flex-1">
+            <code className="font-mono text-muted-foreground break-all flex-1">
               {m.original}
             </code>
             <ArrowRight className="h-3 w-3 text-muted-foreground/50 shrink-0" />
             <div className="flex items-center gap-1 shrink-0">
               <Check className="h-3 w-3 text-emerald-500" />
-              <span className="font-medium">{m.mapped_to}</span>
+              <span className="font-medium">{READABLE_NAMES[m.mapped_to] || m.mapped_to}</span>
             </div>
           </div>
         ))}

@@ -1,36 +1,161 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Product Cleaner
+
+A data pipeline tool for automated cleaning and standardization of product data from any export format (BaseLinker, Allegro, CSV, custom systems). The pipeline detects schemas, cleans HTML/JSON, normalizes prices and stock, and generates SEO-optimized marketplace titles using AI.
+
+**Live demo:** [vautomate-product-cleaner.vercel.app](https://vautomate-product-cleaner.vercel.app)
+
+---
+
+## Architecture
+
+```
+Browser  →  Next.js Dashboard  →  API Route (/api/process)  →  n8n Webhook (VPS)
+               (React 19)          (rate limit, sanitize)           │
+                                                              ┌─────┴──────┐
+                                                              │ Validate   │
+                                                              │ Schema     │
+                                                              ├────────────┤
+                                                              │ Parse &    │
+                                                              │ Clean      │
+                                                              ├────────────┤
+                                                              │ AI Prompt  │
+                                                              │ Builder    │
+                                                              ├────────────┤
+                                                              │ OpenAI     │
+                                                              │ GPT-4.1    │
+                                                              ├────────────┤
+                                                              │ Build      │
+                                                              │ Response   │
+                                                              └─────┬──────┘
+                                                              JSON Response → Browser
+```
+
+- **Frontend:** Next.js 16 + React 19 + Tailwind v4 + shadcn/ui (base-nova)
+- **Backend:** Next.js API Route (proxy + security layer) → n8n webhook (data pipeline)
+- **AI:** OpenAI GPT-4.1-mini (marketplace title generation)
+- **Deploy:** Vercel (frontend) + self-hosted VPS (n8n)
+
+---
+
+## Features
+
+| Feature | Description |
+|---------|-------------|
+| **Auto schema detection** | Regex-based header matching — detects name, SKU, price, description, stock, EAN from any export format |
+| **Data cleaning** | HTML tag stripping with space preservation, JSON sections parsing, CDATA removal, unicode normalization, price/stock/EAN sanitization |
+| **AI marketplace titles** | GPT-4.1-mini generates SEO-optimized Allegro titles (max 75 chars, professional tone) with rule-based fallback |
+| **Quality scoring** | 5 criteria (EAN, stock, description, dimensions, color) x 20 pts = 0-100 score per product |
+| **Inline editing** | Click any field in the results table (SKU, title, price, stock, EAN, color, dimensions) to edit in-place |
+| **Reactive warnings** | Warnings appear/disappear dynamically as you edit fields — quality score recalculates in real time |
+| **Before/after diff** | "Comparison" tab shows original vs. cleaned data side by side |
+| **XLSX / CSV export** | Ready for marketplace import, with formula injection prevention |
+| **Import history** | LocalStorage-based, last 10 imports with AI cost and token count |
+| **Pipeline visualizer** | Real-time step-by-step processing status with timing data |
+
+---
+
+## Security
+
+| Layer | Implementation |
+|-------|---------------|
+| Rate limiting | 10 requests/min per IP (in-memory) |
+| Content-Type | Enforces `application/json` |
+| Input sanitization | Type validation per item, prototype pollution blocking (`__proto__`, `constructor`, `prototype`) |
+| Webhook URL | Validates `http://`/`https://` only — blocks `file://`, `javascript:`, `data:` |
+| Response whitelist | Only known fields forwarded to client |
+| Body size | Max 5 MB |
+| Product limit | Max 500 products per request |
+| Field length limits | SKU (50), title (200), EAN (14) chars |
+| Formula injection | XLSX/CSV export prefixes dangerous values with `'` |
+| CSP headers | Content-Security-Policy, X-Frame-Options: DENY, X-Content-Type-Options: nosniff, Referrer-Policy |
+| Server-side proxy | n8n webhook URL hidden in env, never exposed to client |
+
+---
 
 ## Getting Started
 
-First, run the development server:
+### Requirements
+
+- Node.js 20+
+- n8n instance (self-hosted, with Product Cleaner API v2 workflow)
+- OpenAI API key (configured in n8n credentials)
+
+### Install
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+git clone https://github.com/Basic999/vautomate-product-cleaner.git
+cd vautomate-product-cleaner
+npm install
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+### Configure
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+Create `.env.local`:
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+```env
+N8N_WEBHOOK_URL=https://your-n8n-instance.com/webhook/clean-products
+```
 
-## Learn More
+### Run
 
-To learn more about Next.js, take a look at the following resources:
+```bash
+npm run dev        # Development — http://localhost:3000
+npm run build      # Production build
+npm run start      # Production server
+```
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+### Deploy
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+```bash
+vercel --prod
+```
 
-## Deploy on Vercel
+Set `N8N_WEBHOOK_URL` in Vercel → Settings → Environment Variables.
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+---
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+## Tech Stack
+
+| Layer | Technology |
+|-------|-----------|
+| Framework | Next.js 16.2, React 19.2, TypeScript 5 |
+| Styling | Tailwind CSS v4, shadcn/ui (base-nova theme) |
+| UI Components | Base UI, Lucide React icons |
+| AI | OpenAI GPT-4.1-mini |
+| Pipeline | n8n (self-hosted, webhook-based, 5-step flow) |
+| Export | SheetJS (xlsx), file-saver |
+| Deploy | Vercel (frontend), Debian VPS (n8n backend) |
+
+---
+
+## Project Structure
+
+```
+src/
+├── app/
+│   ├── api/process/route.ts    # API proxy — rate limiting, input sanitization, response whitelist
+│   ├── page.tsx                # Main dashboard — results table, history, inline edit, export
+│   └── layout.tsx              # Root layout with security headers
+├── components/
+│   ├── upload-zone.tsx         # Drag & drop upload with feature cards
+│   ├── pipeline-visualizer.tsx # Step-by-step pipeline status visualization
+│   ├── field-map-display.tsx   # Schema detection results with readable field names
+│   ├── product-diff-card.tsx   # Before/after product comparison with inline editing
+│   ├── stats-bar.tsx           # Summary statistics (total, warnings, out of stock, quality)
+│   └── ui/                     # shadcn/ui components (badge, button, card, popover, tabs, etc.)
+└── lib/
+    ├── types.ts                # TypeScript interfaces (ApiProduct, ApiResponse, FieldMap, etc.)
+    ├── export.ts               # XLSX/CSV export with formula injection prevention
+    ├── product-cleaner.ts      # CleanProduct type definitions
+    └── utils.ts                # cn() utility
+```
+
+---
+
+## n8n Pipeline (5 nodes)
+
+1. **Validate & Detect Schema** — regex-based field pattern matching, coverage scoring
+2. **Parse & Clean Universal** — HTML/JSON/CDATA cleaning, price normalization, stock parsing, EAN validation, color extraction, dimension extraction, quality scoring
+3. **Build AI Prompt** — constructs GPT-4.1-mini prompt with product data, strict ordering rules
+4. **Call OpenAI** — HTTP request to chat completions API (with retry, timeout, error routing to fallback)
+5. **Build Final Response** — title capitalization, AI cost extraction, summary statistics, pipeline timing

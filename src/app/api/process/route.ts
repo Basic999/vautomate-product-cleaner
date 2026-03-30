@@ -23,7 +23,7 @@ function getClientIp(req: NextRequest): string {
 }
 
 export async function POST(req: NextRequest) {
-  if (!WEBHOOK_URL) {
+  if (!WEBHOOK_URL || !/^https?:\/\//i.test(WEBHOOK_URL)) {
     return NextResponse.json(
       { success: false, error: "SERVER_CONFIG", message: "Webhook URL not configured" },
       { status: 500 }
@@ -36,6 +36,15 @@ export async function POST(req: NextRequest) {
     return NextResponse.json(
       { success: false, error: "RATE_LIMITED", message: "Zbyt wiele żądań — spróbuj za minutę" },
       { status: 429 }
+    );
+  }
+
+  // Content-Type enforcement
+  const contentType = req.headers.get("content-type");
+  if (!contentType?.includes("application/json")) {
+    return NextResponse.json(
+      { success: false, error: "INVALID_CONTENT_TYPE", message: "Content-Type must be application/json" },
+      { status: 415 }
     );
   }
 
@@ -73,6 +82,25 @@ export async function POST(req: NextRequest) {
     );
   }
 
+  // Input sanitization: each item must be a plain object, block prototype pollution
+  const BLOCKED_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+  for (const item of data) {
+    if (typeof item !== "object" || item === null || Array.isArray(item)) {
+      return NextResponse.json(
+        { success: false, error: "INVALID_ITEM", message: "Każdy element musi być obiektem JSON" },
+        { status: 400 }
+      );
+    }
+    for (const key of Object.keys(item as Record<string, unknown>)) {
+      if (BLOCKED_KEYS.has(key)) {
+        return NextResponse.json(
+          { success: false, error: "BLOCKED_KEY", message: "Niedozwolony klucz w danych" },
+          { status: 400 }
+        );
+      }
+    }
+  }
+
   try {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), WEBHOOK_TIMEOUT);
@@ -99,7 +127,17 @@ export async function POST(req: NextRequest) {
     }
 
     const result = await response.json();
-    return NextResponse.json(result);
+
+    // Response field whitelist — only pass known fields to client
+    const ALLOWED_FIELDS = new Set([
+      "success", "processed_at", "processing_time_ms", "ai_fallback", "ai_cost",
+      "field_map", "pipeline_steps", "summary", "products", "message", "error",
+    ]);
+    const sanitized: Record<string, unknown> = {};
+    for (const [key, value] of Object.entries(result)) {
+      if (ALLOWED_FIELDS.has(key)) sanitized[key] = value;
+    }
+    return NextResponse.json(sanitized);
   } catch (err) {
     const message =
       err instanceof Error && err.name === "AbortError"

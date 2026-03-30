@@ -23,6 +23,11 @@ import { exportToExcel, exportToCSV } from "@/lib/export";
 import type { ApiResponse, ApiProduct, PipelineStep } from "@/lib/types";
 import type { CleanProduct } from "@/lib/product-cleaner";
 import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@/components/ui/popover";
+import {
   Download,
   RotateCcw,
   Zap,
@@ -46,6 +51,7 @@ interface HistoryEntry {
   timestamp: string;
   productCount: number;
   avgQuality: number;
+  aiCost?: { total_tokens: number; cost_usd: number };
   result: ApiResponse;
   rawData: Record<string, unknown>[];
 }
@@ -176,6 +182,7 @@ export default function Home() {
         timestamp: new Date().toISOString(),
         productCount: apiResult.summary?.total || 0,
         avgQuality: apiResult.summary?.avg_quality || 0,
+        aiCost: apiResult.ai_cost ? { total_tokens: apiResult.ai_cost.total_tokens, cost_usd: apiResult.ai_cost.cost_usd } : undefined,
         result: apiResult,
         rawData: data,
       };
@@ -223,16 +230,39 @@ export default function Home() {
     const updated = [...result.products];
     const p = { ...updated[index] };
 
-    if (field === "allegro_title") p.allegro_title = value;
-    else if (field === "ean") {
-      p.ean = value;
+    if (field === "allegro_title") {
+      const v = value.substring(0, 200);
+      p.allegro_title = v ? v.charAt(0).toUpperCase() + v.slice(1) : v;
+    }
+    else if (field === "sku") p.sku = value.substring(0, 50);
+    else if (field === "price") {
+      const num = parseFloat(value.replace(",", "."));
+      if (!isNaN(num)) {
+        p.price = num;
+        p.price_formatted = num.toFixed(2) + " PLN";
+      }
+    } else if (field === "stock") {
+      const num = parseInt(value, 10);
+      p.stock = isNaN(num) ? null : num;
+      p.warnings = p.warnings.filter((w) => !w.toLowerCase().includes("stan") && !w.toLowerCase().includes("stock"));
+      if (isNaN(num) || num === 0) p.warnings.push("Brak stanu magazynowego");
+      else if (num < 0) p.warnings.push("Ujemny stan magazynowy: " + num);
+      p.has_warnings = p.warnings.length > 0;
+      if (p.quality_score) p.quality_score = { ...p.quality_score, has_stock: num > 0, total: calcQualityTotal({ ...p, stock: p.stock }) };
+    } else if (field === "ean") {
+      p.ean = value.substring(0, 14);
       p.warnings = p.warnings.filter((w) => !w.includes("EAN"));
       if (!value) p.warnings.push("Brak EAN");
       else if (!/^\d{8,14}$/.test(value)) p.warnings.push(`Nieprawidłowy format EAN: "${value}"`);
       p.has_warnings = p.warnings.length > 0;
       if (p.quality_score) p.quality_score = { ...p.quality_score, has_ean: /^\d{8,14}$/.test(value), total: calcQualityTotal(p, value) };
-    } else if (field === "color") p.color = value;
-    else if (field === "dimensions") p.dimensions = value;
+    } else if (field === "color") {
+      p.color = value;
+      if (p.quality_score) p.quality_score = { ...p.quality_score, has_color: value !== "Nieokreślony" && value.length > 0, total: calcQualityTotal(p) };
+    } else if (field === "dimensions") {
+      p.dimensions = value;
+      if (p.quality_score) p.quality_score = { ...p.quality_score, has_dimensions: value !== "Brak danych" && value.length > 0, total: calcQualityTotal(p) };
+    }
 
     updated[index] = p;
     setResult({ ...result, products: updated });
@@ -332,6 +362,9 @@ export default function Home() {
                       <span className="block text-[11px] text-muted-foreground">
                         {new Date(entry.timestamp).toLocaleString("pl-PL")} &middot;{" "}
                         {entry.productCount} produktów &middot; Jakość: {entry.avgQuality}/100
+                        {entry.aiCost && entry.aiCost.cost_usd > 0 && (
+                          <> &middot; ${entry.aiCost.cost_usd.toFixed(4)} &middot; {entry.aiCost.total_tokens} tok</>
+                        )}
                       </span>
                     </div>
                     <Badge variant="outline" className="text-xs shrink-0">
@@ -393,7 +426,7 @@ export default function Home() {
                 <Card>
                   <CardContent className="py-4 space-y-2">
                     <h3 className="text-sm font-semibold">Ostrzeżenia</h3>
-                    <ScrollArea className="max-h-[300px]">
+                    <ScrollArea className="max-h-[500px]">
                       <div className="space-y-2">
                         {products
                           .filter((p) => p.has_warnings)
@@ -512,7 +545,7 @@ export default function Home() {
       <footer className="border-t border-border/40 mt-auto">
         <div className="mx-auto max-w-[1400px] px-6 py-3 flex items-center justify-between text-[11px] text-muted-foreground">
           <span>Product Cleaner v2.0 — vAutomate Pipeline</span>
-          <span>Powered by n8n + OpenAI GPT-5</span>
+          <span>Powered by n8n + OpenAI GPT-4.1-mini</span>
         </div>
       </footer>
     </div>
@@ -595,19 +628,27 @@ function ResultsTable({
             <TableRow>
               <TableHead className="w-[120px]">SKU</TableHead>
               <TableHead className="min-w-[200px]">Tytuł Allegro</TableHead>
+              <TableHead className="min-w-[250px]">Opis</TableHead>
               <TableHead className="w-[110px]">Kolor</TableHead>
               <TableHead className="w-[120px]">Wymiary</TableHead>
               <TableHead className="text-right w-[90px]">Cena</TableHead>
               <TableHead className="text-right w-[70px]">Stan</TableHead>
               <TableHead className="w-[130px]">EAN</TableHead>
               <TableHead className="text-center w-[70px]">Jakość</TableHead>
-              <TableHead className="w-[80px]">Status</TableHead>
+              <TableHead className="w-[110px]">Status</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
             {products.map((p, idx) => (
               <TableRow key={p.sku || idx}>
-                <TableCell className="font-mono text-xs">{p.sku}</TableCell>
+                <TableCell>
+                  <EditableCell
+                    value={p.sku}
+                    onSave={(v) => onUpdate(idx, "sku", v)}
+                    className="text-xs"
+                    mono
+                  />
+                </TableCell>
                 <TableCell>
                   <div className="min-w-0">
                     <EditableCell
@@ -624,6 +665,11 @@ function ResultsTable({
                   </div>
                 </TableCell>
                 <TableCell>
+                  <div className="text-xs text-muted-foreground max-h-[100px] overflow-y-auto min-w-[250px]">
+                    {p.clean_description || "—"}
+                  </div>
+                </TableCell>
+                <TableCell>
                   <EditableCell
                     value={p.color}
                     onSave={(v) => onUpdate(idx, "color", v)}
@@ -637,9 +683,21 @@ function ResultsTable({
                     className="text-sm"
                   />
                 </TableCell>
-                <TableCell className="text-right font-mono text-sm">{p.price_formatted}</TableCell>
-                <TableCell className="text-right font-mono text-sm">
-                  {p.stock !== null ? p.stock : <span className="text-amber-500">?</span>}
+                <TableCell className="text-right">
+                  <EditableCell
+                    value={p.price_formatted}
+                    onSave={(v) => onUpdate(idx, "price", v)}
+                    className="text-sm justify-end"
+                    mono
+                  />
+                </TableCell>
+                <TableCell className="text-right">
+                  <EditableCell
+                    value={p.stock !== null ? String(p.stock) : "?"}
+                    onSave={(v) => onUpdate(idx, "stock", v)}
+                    className="text-sm justify-end"
+                    mono
+                  />
                 </TableCell>
                 <TableCell>
                   <EditableCell
@@ -654,12 +712,27 @@ function ResultsTable({
                 </TableCell>
                 <TableCell>
                   {p.has_warnings ? (
-                    <Badge
-                      variant="outline"
-                      className="text-amber-500 border-amber-500/30 text-[10px]"
-                    >
-                      {p.warnings.length} ostrz.
-                    </Badge>
+                    <Popover>
+                      <PopoverTrigger className="cursor-pointer">
+                          <Badge
+                            variant="outline"
+                            className="text-amber-500 border-amber-500/30 text-[10px] hover:bg-amber-500/10 transition-colors"
+                          >
+                            {p.warnings.length} ostrz.
+                          </Badge>
+                      </PopoverTrigger>
+                      <PopoverContent className="w-72 p-3" side="left">
+                        <p className="text-xs font-semibold mb-2">Ostrzeżenia — {p.sku}</p>
+                        <ul className="space-y-1">
+                          {p.warnings.map((w, i) => (
+                            <li key={i} className="text-xs text-amber-500 flex items-start gap-1.5">
+                              <span className="shrink-0 mt-0.5">•</span>
+                              {w}
+                            </li>
+                          ))}
+                        </ul>
+                      </PopoverContent>
+                    </Popover>
                   ) : (
                     <Badge
                       variant="outline"
@@ -674,6 +747,7 @@ function ResultsTable({
           </TableBody>
         </Table>
       </div>
+      <p className="text-[10px] text-muted-foreground text-center py-1.5">← Przewiń tabelę w prawo, aby zobaczyć więcej kolumn →</p>
     </Card>
   );
 }
