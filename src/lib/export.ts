@@ -15,18 +15,24 @@ interface ExportRow {
   Ostrzeżenia: string;
 }
 
+// Prevent spreadsheet formula injection
+function safe(val: string): string {
+  if (/^[=+\-@\t\r]/.test(val)) return `'${val}`;
+  return val;
+}
+
 function toRows(products: CleanProduct[]): ExportRow[] {
   return products.map((p) => ({
-    SKU: p.sku,
-    "Tytuł Allegro": p.allegro_title || "",
-    "Nazwa oryginalna": p.original_name,
-    Kolor: p.color,
-    Wymiary: p.dimensions,
+    SKU: safe(p.sku),
+    "Tytuł Allegro": safe(p.allegro_title || ""),
+    "Nazwa oryginalna": safe(p.original_name),
+    Kolor: safe(p.color),
+    Wymiary: safe(p.dimensions),
     "Cena (PLN)": p.price,
     Stan: p.stock ?? "Brak danych",
-    EAN: p.ean || "Brak",
-    Opis: p.clean_description,
-    Ostrzeżenia: p.warnings.join("; "),
+    EAN: safe(p.ean || "Brak"),
+    Opis: safe(p.clean_description),
+    Ostrzeżenia: safe(p.warnings.join("; ")),
   }));
 }
 

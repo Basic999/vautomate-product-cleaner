@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useCallback } from "react";
+import { useState, useCallback, useEffect } from "react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -14,22 +14,43 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import { Separator } from "@/components/ui/separator";
 import { UploadZone } from "@/components/upload-zone";
 import { PipelineVisualizer } from "@/components/pipeline-visualizer";
 import { StatsBar } from "@/components/stats-bar";
 import { FieldMapDisplay } from "@/components/field-map-display";
 import { ProductDiffCard } from "@/components/product-diff-card";
 import { exportToExcel, exportToCSV } from "@/lib/export";
-import type { ApiResponse, ApiProduct, PipelineStep, FieldMap } from "@/lib/types";
+import type { ApiResponse, ApiProduct, PipelineStep } from "@/lib/types";
 import type { CleanProduct } from "@/lib/product-cleaner";
-import { Download, RotateCcw, Zap, FileJson, Clock } from "lucide-react";
+import {
+  Download,
+  RotateCcw,
+  Zap,
+  FileJson,
+  Clock,
+  History,
+  Trash2,
+  Check,
+  X,
+  Pencil,
+} from "lucide-react";
 
-const N8N_WEBHOOK_URL = process.env.NEXT_PUBLIC_N8N_WEBHOOK_URL || "";
+const API_URL = "/api/process";
+const HISTORY_KEY = "vautomate_history";
+const MAX_HISTORY = 10;
 
-type Status = "idle" | "uploading" | "processing" | "done" | "error";
+type Status = "idle" | "processing" | "done" | "error";
 
-// Bridge: convert ApiProduct to CleanProduct for export
+interface HistoryEntry {
+  id: string;
+  fileName: string;
+  timestamp: string;
+  productCount: number;
+  avgQuality: number;
+  result: ApiResponse;
+  rawData: Record<string, unknown>[];
+}
+
 function toExportProducts(products: ApiProduct[]): CleanProduct[] {
   return products.map((p) => ({
     original_name: p.original_name,
@@ -47,6 +68,36 @@ function toExportProducts(products: ApiProduct[]): CleanProduct[] {
   }));
 }
 
+function isValidHistoryEntry(e: unknown): e is HistoryEntry {
+  if (typeof e !== "object" || e === null) return false;
+  const entry = e as Record<string, unknown>;
+  return (
+    typeof entry.id === "string" &&
+    typeof entry.fileName === "string" &&
+    typeof entry.timestamp === "string" &&
+    typeof entry.productCount === "number" &&
+    typeof entry.result === "object" &&
+    entry.result !== null &&
+    Array.isArray((entry.result as Record<string, unknown>).products) &&
+    Array.isArray(entry.rawData)
+  );
+}
+
+function loadHistory(): HistoryEntry[] {
+  if (typeof window === "undefined") return [];
+  try {
+    const parsed = JSON.parse(localStorage.getItem(HISTORY_KEY) || "[]");
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(isValidHistoryEntry);
+  } catch {
+    return [];
+  }
+}
+
+function saveHistory(entries: HistoryEntry[]) {
+  localStorage.setItem(HISTORY_KEY, JSON.stringify(entries.slice(0, MAX_HISTORY)));
+}
+
 export default function Home() {
   const [rawData, setRawData] = useState<Record<string, unknown>[]>([]);
   const [result, setResult] = useState<ApiResponse | null>(null);
@@ -54,23 +105,29 @@ export default function Home() {
   const [error, setError] = useState("");
   const [fileName, setFileName] = useState("");
   const [pipelineSteps, setPipelineSteps] = useState<PipelineStep[]>([]);
+  const [history, setHistory] = useState<HistoryEntry[]>([]);
+  const [showHistory, setShowHistory] = useState(false);
+
+  useEffect(() => {
+    setHistory(loadHistory());
+  }, []);
 
   const handleFileLoaded = useCallback(
     (data: Record<string, unknown>[], name: string) => {
       setRawData(data);
       setFileName(name);
       setError("");
-      processData(data);
+      setShowHistory(false);
+      processData(data, name);
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
     []
   );
 
-  async function processData(data: Record<string, unknown>[]) {
+  async function processData(data: Record<string, unknown>[], fName?: string) {
     setStatus("processing");
     setError("");
 
-    // Show pipeline animation
     const steps: PipelineStep[] = [
       { name: "Walidacja schematu", status: "running" },
       { name: "Czyszczenie danych", status: "pending" },
@@ -81,17 +138,12 @@ export default function Home() {
     setPipelineSteps([...steps]);
 
     try {
-      if (!N8N_WEBHOOK_URL) {
-        throw new Error("Brak URL webhooka n8n (NEXT_PUBLIC_N8N_WEBHOOK_URL)");
-      }
-
-      // Animate step 1
       await delay(300);
       steps[0].status = "done";
       steps[1].status = "running";
       setPipelineSteps([...steps]);
 
-      const response = await fetch(N8N_WEBHOOK_URL, {
+      const response = await fetch(API_URL, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(data),
@@ -99,9 +151,7 @@ export default function Home() {
 
       if (!response.ok) {
         const errBody = await response.json().catch(() => null);
-        throw new Error(
-          errBody?.message || `HTTP ${response.status}: ${response.statusText}`
-        );
+        throw new Error(errBody?.message || `HTTP ${response.status}: ${response.statusText}`);
       }
 
       const apiResult: ApiResponse = await response.json();
@@ -110,17 +160,29 @@ export default function Home() {
         throw new Error(apiResult.message || "Przetwarzanie nie powiodło się");
       }
 
-      // Update pipeline with actual steps from API
       if (apiResult.pipeline_steps?.length) {
         setPipelineSteps(apiResult.pipeline_steps);
       } else {
-        // Mark all as done
         steps.forEach((s) => (s.status = "done"));
         setPipelineSteps([...steps]);
       }
 
       setResult(apiResult);
       setStatus("done");
+
+      // Save to history
+      const entry: HistoryEntry = {
+        id: Date.now().toString(),
+        fileName: fName || fileName,
+        timestamp: new Date().toISOString(),
+        productCount: apiResult.summary?.total || 0,
+        avgQuality: apiResult.summary?.avg_quality || 0,
+        result: apiResult,
+        rawData: data,
+      };
+      const updated = [entry, ...loadHistory().filter((e) => e.id !== entry.id)].slice(0, MAX_HISTORY);
+      saveHistory(updated);
+      setHistory(updated);
     } catch (err) {
       steps.forEach((s) => {
         if (s.status === "running" || s.status === "pending") s.status = "error";
@@ -138,6 +200,43 @@ export default function Home() {
     setError("");
     setFileName("");
     setPipelineSteps([]);
+  };
+
+  const loadFromHistory = (entry: HistoryEntry) => {
+    setRawData(entry.rawData);
+    setResult(entry.result);
+    setFileName(entry.fileName);
+    setStatus("done");
+    setError("");
+    setShowHistory(false);
+    if (entry.result.pipeline_steps?.length) {
+      setPipelineSteps(entry.result.pipeline_steps);
+    }
+  };
+
+  const clearHistory = () => {
+    saveHistory([]);
+    setHistory([]);
+  };
+
+  const updateProduct = (index: number, field: keyof ApiProduct, value: string) => {
+    if (!result?.products) return;
+    const updated = [...result.products];
+    const p = { ...updated[index] };
+
+    if (field === "allegro_title") p.allegro_title = value;
+    else if (field === "ean") {
+      p.ean = value;
+      p.warnings = p.warnings.filter((w) => !w.includes("EAN"));
+      if (!value) p.warnings.push("Brak EAN");
+      else if (!/^\d{8,14}$/.test(value)) p.warnings.push(`Nieprawidłowy format EAN: "${value}"`);
+      p.has_warnings = p.warnings.length > 0;
+      if (p.quality_score) p.quality_score = { ...p.quality_score, has_ean: /^\d{8,14}$/.test(value), total: calcQualityTotal(p, value) };
+    } else if (field === "color") p.color = value;
+    else if (field === "dimensions") p.dimensions = value;
+
+    updated[index] = p;
+    setResult({ ...result, products: updated });
   };
 
   const summary = result?.summary;
@@ -161,7 +260,7 @@ export default function Home() {
             </div>
           </div>
           <div className="flex items-center gap-2">
-            {result?.processing_time_ms && (
+            {result?.processing_time_ms !== undefined && result.processing_time_ms > 0 && (
               <span className="text-xs text-muted-foreground flex items-center gap-1">
                 <Clock className="h-3 w-3" />
                 {result.processing_time_ms}ms
@@ -171,6 +270,17 @@ export default function Home() {
               <Badge variant="outline" className="text-amber-500 border-amber-500/30 text-[10px]">
                 Fallback mode
               </Badge>
+            )}
+            {history.length > 0 && status === "idle" && (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setShowHistory(!showHistory)}
+                className="gap-1.5"
+              >
+                <History className="h-3.5 w-3.5" />
+                Historia ({history.length})
+              </Button>
             )}
             {status !== "idle" && (
               <Button variant="ghost" size="sm" onClick={reset} className="gap-1.5">
@@ -184,7 +294,50 @@ export default function Home() {
 
       <main className="flex-1 mx-auto max-w-[1400px] w-full px-6 py-6 space-y-5">
         {/* Upload Zone */}
-        {status === "idle" && <UploadZone onFileLoaded={handleFileLoaded} />}
+        {status === "idle" && !showHistory && <UploadZone onFileLoaded={handleFileLoaded} />}
+
+        {/* History Panel */}
+        {showHistory && status === "idle" && (
+          <Card>
+            <CardContent className="py-4 space-y-3">
+              <div className="flex items-center justify-between">
+                <h3 className="text-sm font-semibold flex items-center gap-2">
+                  <History className="h-4 w-4" />
+                  Historia importów
+                </h3>
+                <div className="flex gap-2">
+                  <Button variant="ghost" size="sm" onClick={() => setShowHistory(false)}>
+                    Wróć do uploadu
+                  </Button>
+                  <Button variant="ghost" size="sm" onClick={clearHistory} className="text-destructive">
+                    <Trash2 className="h-3.5 w-3.5 mr-1" />
+                    Wyczyść
+                  </Button>
+                </div>
+              </div>
+              <div className="space-y-2">
+                {history.map((entry) => (
+                  <button
+                    key={entry.id}
+                    onClick={() => loadFromHistory(entry)}
+                    className="w-full text-left px-3 py-2.5 rounded-lg bg-muted/50 hover:bg-muted transition-colors flex items-center justify-between"
+                  >
+                    <div>
+                      <span className="text-sm font-medium">{entry.fileName}</span>
+                      <span className="block text-[11px] text-muted-foreground">
+                        {new Date(entry.timestamp).toLocaleString("pl-PL")} &middot;{" "}
+                        {entry.productCount} produktów &middot; Jakość: {entry.avgQuality}/100
+                      </span>
+                    </div>
+                    <Badge variant="outline" className="text-xs shrink-0">
+                      Załaduj
+                    </Badge>
+                  </button>
+                ))}
+              </div>
+            </CardContent>
+          </Card>
+        )}
 
         {/* Error */}
         {error && (
@@ -218,7 +371,7 @@ export default function Home() {
           />
         )}
 
-        {/* Main Content with optional Sidebar */}
+        {/* Main Content with Sidebar */}
         {status === "done" && result && (
           <div className="grid grid-cols-1 lg:grid-cols-[260px_1fr] gap-5">
             {/* Sidebar */}
@@ -231,18 +384,19 @@ export default function Home() {
                 </Card>
               )}
 
-              {/* Warnings Summary */}
               {products.some((p) => p.has_warnings) && (
                 <Card>
                   <CardContent className="py-4 space-y-2">
                     <h3 className="text-sm font-semibold">Ostrzeżenia</h3>
-                    <ScrollArea className="max-h-[200px]">
-                      <div className="space-y-1.5">
+                    <ScrollArea className="max-h-[300px]">
+                      <div className="space-y-2">
                         {products
                           .filter((p) => p.has_warnings)
-                          .map((p) => (
-                            <div key={p.sku} className="text-xs">
-                              <span className="font-mono text-muted-foreground">{p.sku}</span>
+                          .map((p, idx) => (
+                            <div key={p.sku || idx} className="text-xs">
+                              <span className="font-mono text-muted-foreground">
+                                {p.sku || `Produkt #${idx + 1}`}
+                              </span>
                               <div className="flex flex-wrap gap-1 mt-0.5">
                                 {p.warnings.map((w, i) => (
                                   <Badge
@@ -262,7 +416,6 @@ export default function Home() {
                 </Card>
               )}
 
-              {/* Export */}
               <Card>
                 <CardContent className="py-4 space-y-2">
                   <h3 className="text-sm font-semibold">Eksport</h3>
@@ -291,7 +444,7 @@ export default function Home() {
             </div>
 
             {/* Main Content */}
-            <Tabs defaultValue="results" className="w-full">
+            <Tabs defaultValue="results" className="w-full min-w-0">
               <TabsList>
                 <TabsTrigger value="results" className="gap-1.5">
                   <Zap className="h-3.5 w-3.5" />
@@ -305,7 +458,7 @@ export default function Home() {
               </TabsList>
 
               <TabsContent value="results" className="mt-4">
-                <ResultsTable products={products} />
+                <ResultsTable products={products} onUpdate={updateProduct} />
               </TabsContent>
 
               <TabsContent value="comparison" className="mt-4">
@@ -337,7 +490,11 @@ export default function Home() {
               <div className="text-center">
                 <p className="text-sm font-medium">Przetwarzanie przez n8n pipeline...</p>
                 <p className="text-xs text-muted-foreground mt-1">
-                  {fileName && <>Plik: <span className="font-mono">{fileName}</span> &middot; </>}
+                  {fileName && (
+                    <>
+                      Plik: <span className="font-mono">{fileName}</span> &middot;{" "}
+                    </>
+                  )}
                   {rawData.length} produktów
                 </p>
               </div>
@@ -357,54 +514,144 @@ export default function Home() {
   );
 }
 
+// --- Inline Editable Cell ---
+
+function EditableCell({
+  value,
+  onSave,
+  className = "",
+  mono = false,
+}: {
+  value: string;
+  onSave: (val: string) => void;
+  className?: string;
+  mono?: boolean;
+}) {
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(value);
+
+  if (!editing) {
+    return (
+      <div
+        className={`group flex items-center gap-1 cursor-pointer rounded px-1 -mx-1 hover:bg-muted/60 transition-colors ${className}`}
+        onClick={() => {
+          setDraft(value);
+          setEditing(true);
+        }}
+      >
+        <span className={`${mono ? "font-mono" : ""} break-words`}>{value || "—"}</span>
+        <Pencil className="h-3 w-3 text-muted-foreground/0 group-hover:text-muted-foreground/60 shrink-0 transition-opacity" />
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex items-center gap-1">
+      <input
+        autoFocus
+        value={draft}
+        onChange={(e) => setDraft(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") {
+            onSave(draft);
+            setEditing(false);
+          } else if (e.key === "Escape") {
+            setEditing(false);
+          }
+        }}
+        className={`w-full bg-muted/60 border border-border rounded px-1.5 py-0.5 text-sm outline-none focus:ring-1 focus:ring-primary ${
+          mono ? "font-mono" : ""
+        }`}
+      />
+      <button
+        onClick={() => {
+          onSave(draft);
+          setEditing(false);
+        }}
+        className="shrink-0 p-0.5 text-emerald-500 hover:text-emerald-400"
+      >
+        <Check className="h-3.5 w-3.5" />
+      </button>
+      <button
+        onClick={() => setEditing(false)}
+        className="shrink-0 p-0.5 text-muted-foreground hover:text-foreground"
+      >
+        <X className="h-3.5 w-3.5" />
+      </button>
+    </div>
+  );
+}
+
 // --- Results Table ---
 
-function ResultsTable({ products }: { products: ApiProduct[] }) {
+function ResultsTable({
+  products,
+  onUpdate,
+}: {
+  products: ApiProduct[];
+  onUpdate: (index: number, field: keyof ApiProduct, value: string) => void;
+}) {
   return (
     <Card>
       <div className="overflow-x-auto">
         <Table>
           <TableHeader>
             <TableRow>
-              <TableHead className="w-[130px]">SKU</TableHead>
-              <TableHead>Tytuł Allegro</TableHead>
-              <TableHead>Kolor</TableHead>
-              <TableHead>Wymiary</TableHead>
-              <TableHead className="text-right">Cena</TableHead>
-              <TableHead className="text-right">Stan</TableHead>
-              <TableHead>EAN</TableHead>
-              <TableHead className="text-center">Jakość</TableHead>
-              <TableHead>Status</TableHead>
+              <TableHead className="w-[120px]">SKU</TableHead>
+              <TableHead className="min-w-[200px]">Tytuł Allegro</TableHead>
+              <TableHead className="w-[110px]">Kolor</TableHead>
+              <TableHead className="w-[120px]">Wymiary</TableHead>
+              <TableHead className="text-right w-[90px]">Cena</TableHead>
+              <TableHead className="text-right w-[70px]">Stan</TableHead>
+              <TableHead className="w-[130px]">EAN</TableHead>
+              <TableHead className="text-center w-[70px]">Jakość</TableHead>
+              <TableHead className="w-[80px]">Status</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
-            {products.map((p) => (
-              <TableRow key={p.sku}>
+            {products.map((p, idx) => (
+              <TableRow key={p.sku || idx}>
                 <TableCell className="font-mono text-xs">{p.sku}</TableCell>
-                <TableCell className="max-w-[280px]">
-                  <div>
-                    <span className="font-medium text-sm">{p.allegro_title}</span>
+                <TableCell>
+                  <div className="min-w-0">
+                    <EditableCell
+                      value={p.allegro_title}
+                      onSave={(v) => onUpdate(idx, "allegro_title", v)}
+                      className="text-sm font-medium"
+                    />
                     <span className="block text-[10px] text-muted-foreground mt-0.5">
                       {p.allegro_title?.length || 0}/75 zn
+                      {(p.allegro_title?.length || 0) > 75 && (
+                        <span className="text-destructive ml-1">za długi!</span>
+                      )}
                     </span>
                   </div>
                 </TableCell>
                 <TableCell>
-                  <Badge variant="secondary" className="text-xs">
-                    {p.color}
-                  </Badge>
+                  <EditableCell
+                    value={p.color}
+                    onSave={(v) => onUpdate(idx, "color", v)}
+                    className="text-xs"
+                  />
                 </TableCell>
-                <TableCell className="text-sm">{p.dimensions}</TableCell>
+                <TableCell>
+                  <EditableCell
+                    value={p.dimensions}
+                    onSave={(v) => onUpdate(idx, "dimensions", v)}
+                    className="text-sm"
+                  />
+                </TableCell>
                 <TableCell className="text-right font-mono text-sm">{p.price_formatted}</TableCell>
                 <TableCell className="text-right font-mono text-sm">
-                  {p.stock !== null ? (
-                    p.stock
-                  ) : (
-                    <span className="text-amber-500">?</span>
-                  )}
+                  {p.stock !== null ? p.stock : <span className="text-amber-500">?</span>}
                 </TableCell>
-                <TableCell className="font-mono text-xs">
-                  {p.ean || <span className="text-muted-foreground">—</span>}
+                <TableCell>
+                  <EditableCell
+                    value={p.ean}
+                    onSave={(v) => onUpdate(idx, "ean", v)}
+                    className="text-xs"
+                    mono
+                  />
                 </TableCell>
                 <TableCell className="text-center">
                   <QualityDot score={p.quality_score?.total ?? 0} />
@@ -437,18 +684,23 @@ function ResultsTable({ products }: { products: ApiProduct[] }) {
 
 function QualityDot({ score }: { score: number }) {
   const color =
-    score >= 80
-      ? "bg-emerald-500"
-      : score >= 50
-      ? "bg-amber-500"
-      : "bg-destructive";
-
+    score >= 80 ? "bg-emerald-500" : score >= 50 ? "bg-amber-500" : "bg-destructive";
   return (
     <div className="flex items-center justify-center gap-1.5">
       <div className={`h-2 w-2 rounded-full ${color}`} />
       <span className="text-xs font-mono">{score}</span>
     </div>
   );
+}
+
+function calcQualityTotal(p: ApiProduct, newEan?: string): number {
+  let t = 0;
+  if ((newEan ?? p.ean) && /^\d{8,14}$/.test(newEan ?? p.ean)) t += 20;
+  if (p.stock !== null && p.stock > 0) t += 20;
+  if (p.clean_description?.length > 50) t += 20;
+  if (p.dimensions !== "Brak danych") t += 20;
+  if (p.color !== "Nieokreślony") t += 20;
+  return t;
 }
 
 function delay(ms: number) {

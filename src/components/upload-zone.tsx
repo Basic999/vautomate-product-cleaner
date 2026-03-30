@@ -12,11 +12,17 @@ export function UploadZone({ onFileLoaded }: UploadZoneProps) {
   const [isDragging, setIsDragging] = useState(false);
   const [error, setError] = useState<string>("");
 
+  const MAX_FILE_SIZE = 5 * 1024 * 1024; // 5 MB
+
   const processFile = useCallback(
     (file: File) => {
       setError("");
       if (!file.name.endsWith(".json")) {
         setError("Obsługiwany format: .json");
+        return;
+      }
+      if (file.size > MAX_FILE_SIZE) {
+        setError("Plik jest za duży (max 5 MB)");
         return;
       }
       const reader = new FileReader();
