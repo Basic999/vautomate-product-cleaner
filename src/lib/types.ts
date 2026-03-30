@@ -27,6 +27,13 @@ export interface QualityScore {
   has_color: boolean;
 }
 
+export interface AiCost {
+  prompt_tokens: number;
+  completion_tokens: number;
+  total_tokens: number;
+  cost_usd: number;
+}
+
 export interface ApiResponse {
   success: boolean;
   error?: string;
@@ -34,6 +41,7 @@ export interface ApiResponse {
   processed_at?: string;
   processing_time_ms?: number;
   ai_fallback?: boolean;
+  ai_cost?: AiCost;
   field_map?: FieldMap;
   pipeline_steps?: PipelineStep[];
   summary?: {

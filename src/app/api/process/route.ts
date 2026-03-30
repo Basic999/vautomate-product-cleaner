@@ -2,13 +2,49 @@ import { NextRequest, NextResponse } from "next/server";
 
 const WEBHOOK_URL = process.env.N8N_WEBHOOK_URL;
 const MAX_PRODUCTS = 500;
+const MAX_BODY_BYTES = 5 * 1024 * 1024; // 5 MB
 const WEBHOOK_TIMEOUT = 60_000;
+const RATE_LIMIT_WINDOW = 60_000; // 1 minute
+const RATE_LIMIT_MAX = 10;
+
+// In-memory rate limiter (per-instance, resets on deploy — good enough for demo)
+const hits = new Map<string, number[]>();
+
+function isRateLimited(ip: string): boolean {
+  const now = Date.now();
+  const window = hits.get(ip)?.filter((t) => now - t < RATE_LIMIT_WINDOW) || [];
+  window.push(now);
+  hits.set(ip, window);
+  return window.length > RATE_LIMIT_MAX;
+}
+
+function getClientIp(req: NextRequest): string {
+  return req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "unknown";
+}
 
 export async function POST(req: NextRequest) {
   if (!WEBHOOK_URL) {
     return NextResponse.json(
       { success: false, error: "SERVER_CONFIG", message: "Webhook URL not configured" },
       { status: 500 }
+    );
+  }
+
+  // Rate limit
+  const ip = getClientIp(req);
+  if (isRateLimited(ip)) {
+    return NextResponse.json(
+      { success: false, error: "RATE_LIMITED", message: "Zbyt wiele żądań — spróbuj za minutę" },
+      { status: 429 }
+    );
+  }
+
+  // Body size check
+  const contentLength = req.headers.get("content-length");
+  if (contentLength && parseInt(contentLength, 10) > MAX_BODY_BYTES) {
+    return NextResponse.json(
+      { success: false, error: "PAYLOAD_TOO_LARGE", message: "Plik za duży (max 5 MB)" },
+      { status: 413 }
     );
   }
 

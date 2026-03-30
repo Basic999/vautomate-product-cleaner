@@ -30,9 +30,8 @@ import {
   Clock,
   History,
   Trash2,
-  Check,
-  X,
   Pencil,
+  Coins,
 } from "lucide-react";
 
 const API_URL = "/api/process";
@@ -266,6 +265,12 @@ export default function Home() {
                 {result.processing_time_ms}ms
               </span>
             )}
+            {result?.ai_cost && result.ai_cost.total_tokens > 0 && (
+              <span className="text-xs text-muted-foreground flex items-center gap-1">
+                <Coins className="h-3 w-3" />
+                {result.ai_cost.total_tokens} tok · ${result.ai_cost.cost_usd.toFixed(4)}
+              </span>
+            )}
             {result?.ai_fallback && (
               <Badge variant="outline" className="text-amber-500 border-amber-500/30 text-[10px]">
                 Fallback mode
@@ -464,7 +469,7 @@ export default function Home() {
               <TabsContent value="comparison" className="mt-4">
                 <div className="space-y-4">
                   {products.map((p, i) => (
-                    <ProductDiffCard key={p.sku || i} raw={rawData[i] || {}} product={p} />
+                    <ProductDiffCard key={p.sku || i} raw={rawData[i] || {}} product={p} onUpdate={(field, val) => updateProduct(i, field, val)} />
                   ))}
                 </div>
               </TabsContent>
@@ -507,7 +512,7 @@ export default function Home() {
       <footer className="border-t border-border/40 mt-auto">
         <div className="mx-auto max-w-[1400px] px-6 py-3 flex items-center justify-between text-[11px] text-muted-foreground">
           <span>Product Cleaner v2.0 — vAutomate Pipeline</span>
-          <span>Powered by n8n + OpenAI GPT-4.1</span>
+          <span>Powered by n8n + OpenAI GPT-5</span>
         </div>
       </footer>
     </div>
@@ -546,39 +551,30 @@ function EditableCell({
   }
 
   return (
-    <div className="flex items-center gap-1">
-      <input
-        autoFocus
-        value={draft}
-        onChange={(e) => setDraft(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key === "Enter") {
-            onSave(draft);
-            setEditing(false);
-          } else if (e.key === "Escape") {
-            setEditing(false);
-          }
-        }}
-        className={`w-full bg-muted/60 border border-border rounded px-1.5 py-0.5 text-sm outline-none focus:ring-1 focus:ring-primary ${
-          mono ? "font-mono" : ""
-        }`}
-      />
-      <button
-        onClick={() => {
+    <input
+      autoFocus
+      value={draft}
+      onChange={(e) => setDraft(e.target.value)}
+      onBlur={() => {
+        onSave(draft);
+        setEditing(false);
+      }}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") {
           onSave(draft);
           setEditing(false);
-        }}
-        className="shrink-0 p-0.5 text-emerald-500 hover:text-emerald-400"
-      >
-        <Check className="h-3.5 w-3.5" />
-      </button>
-      <button
-        onClick={() => setEditing(false)}
-        className="shrink-0 p-0.5 text-muted-foreground hover:text-foreground"
-      >
-        <X className="h-3.5 w-3.5" />
-      </button>
-    </div>
+        } else if (e.key === "Escape") {
+          setDraft(value);
+          setEditing(false);
+        } else if (e.key === "Tab") {
+          onSave(draft);
+          setEditing(false);
+        }
+      }}
+      className={`w-full bg-muted/60 border border-border rounded px-1.5 py-0.5 text-sm outline-none focus:ring-1 focus:ring-primary ${
+        mono ? "font-mono" : ""
+      }`}
+    />
   );
 }
 

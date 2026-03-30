@@ -1,16 +1,34 @@
 "use client";
 
+import { useState } from "react";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
+import { Pencil } from "lucide-react";
 import type { ApiProduct } from "@/lib/types";
 
 interface ProductDiffCardProps {
   raw: Record<string, unknown>;
   product: ApiProduct;
+  onUpdate?: (field: keyof ApiProduct, value: string) => void;
 }
 
-function DiffRow({ label, before, after }: { label: string; before: string; after: string }) {
+function DiffRow({
+  label,
+  before,
+  after,
+  editable = false,
+  onSave,
+}: {
+  label: string;
+  before: string;
+  after: string;
+  editable?: boolean;
+  onSave?: (val: string) => void;
+}) {
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(after);
   const changed = before !== after;
+
   return (
     <div className="grid grid-cols-[80px_1fr_1fr] gap-3 items-start text-sm">
       <span className="text-xs text-muted-foreground pt-0.5">{label}</span>
@@ -21,13 +39,50 @@ function DiffRow({ label, before, after }: { label: string; before: string; afte
       >
         {before || "—"}
       </span>
-      <span
-        className={`font-mono text-xs break-words ${
-          changed ? "text-emerald-500 font-medium" : "text-muted-foreground"
-        }`}
-      >
-        {after || "—"}
-      </span>
+      {editable && onSave ? (
+        editing ? (
+          <input
+            autoFocus
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+            onBlur={() => {
+              onSave(draft);
+              setEditing(false);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                onSave(draft);
+                setEditing(false);
+              } else if (e.key === "Escape") {
+                setDraft(after);
+                setEditing(false);
+              }
+            }}
+            className="font-mono text-xs w-full bg-muted/60 border border-border rounded px-1.5 py-0.5 outline-none focus:ring-1 focus:ring-primary"
+          />
+        ) : (
+          <span
+            className={`group font-mono text-xs break-words cursor-pointer rounded px-1 -mx-1 hover:bg-muted/60 transition-colors flex items-center gap-1 ${
+              changed ? "text-emerald-500 font-medium" : "text-muted-foreground"
+            }`}
+            onClick={() => {
+              setDraft(after);
+              setEditing(true);
+            }}
+          >
+            {after || "—"}
+            <Pencil className="h-2.5 w-2.5 text-muted-foreground/0 group-hover:text-muted-foreground/60 shrink-0 transition-opacity" />
+          </span>
+        )
+      ) : (
+        <span
+          className={`font-mono text-xs break-words ${
+            changed ? "text-emerald-500 font-medium" : "text-muted-foreground"
+          }`}
+        >
+          {after || "—"}
+        </span>
+      )}
     </div>
   );
 }
@@ -47,7 +102,7 @@ function QualityBadge({ score }: { score: number }) {
   );
 }
 
-export function ProductDiffCard({ raw, product }: ProductDiffCardProps) {
+export function ProductDiffCard({ raw, product, onUpdate }: ProductDiffCardProps) {
   const rawName = String(Object.values(raw).find((v) => typeof v === "string" && String(v).length > 10) || "");
   const rawPrice = String(
     Object.entries(raw).find(([k]) => /cena|price/i.test(k))?.[1] || ""
@@ -73,10 +128,28 @@ export function ProductDiffCard({ raw, product }: ProductDiffCardProps) {
       <CardContent className="space-y-2.5">
         <DiffRow label="Nazwa" before={rawName} after={product.original_name} />
         <DiffRow label="Cena" before={rawPrice} after={product.price_formatted} />
-        <DiffRow label="Kolor" before="—" after={product.color} />
-        <DiffRow label="Wymiary" before="—" after={product.dimensions} />
+        <DiffRow
+          label="Kolor"
+          before="—"
+          after={product.color}
+          editable={!!onUpdate}
+          onSave={(v) => onUpdate?.("color", v)}
+        />
+        <DiffRow
+          label="Wymiary"
+          before="—"
+          after={product.dimensions}
+          editable={!!onUpdate}
+          onSave={(v) => onUpdate?.("dimensions", v)}
+        />
         <DiffRow label="Stan" before={rawStock} after={product.stock !== null ? String(product.stock) : "Brak danych"} />
-        <DiffRow label="EAN" before={rawEan} after={product.ean || "Brak"} />
+        <DiffRow
+          label="EAN"
+          before={rawEan}
+          after={product.ean || "Brak"}
+          editable={!!onUpdate}
+          onSave={(v) => onUpdate?.("ean", v)}
+        />
 
         {product.clean_description && (
           <div>
